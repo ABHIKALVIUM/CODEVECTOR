@@ -1,23 +1,24 @@
 import { useState, useEffect, useCallback } from 'react';
 
-// Set this to your deployed backend URL, or leave as localhost for local dev.
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
 export default function App() {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState('');
-  const [cursor, setCursor] = useState(null); // current page's "start after" pointer
+  const [cursor, setCursor] = useState(null); 
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  // Load category list once, for the filter dropdown.
   useEffect(() => {
     fetch(`${API_BASE}/categories`)
-      .then((res) => res.json())
-      .then(setCategories)
-      .catch(() => {}); // dropdown is non-critical, fail silently
+      .then((res) => {
+        if (!res.ok) throw new Error('Request failed');
+        return res.json();
+      })
+      .then((data) => setCategories(Array.isArray(data) ? data : []))
+      .catch(() => setCategories([])); 
   }, []);
 
   const fetchProducts = useCallback(
@@ -45,7 +46,6 @@ export default function App() {
     []
   );
 
-  // Initial load, and reload from scratch whenever the category filter changes.
   useEffect(() => {
     fetchProducts(null, selectedCategory, true);
   }, [selectedCategory, fetchProducts]);

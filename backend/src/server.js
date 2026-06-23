@@ -1,37 +1,3 @@
-// src/server.js
-//
-// One main endpoint: GET /products
-//
-// WHY CURSOR PAGINATION INSTEAD OF page=1,2,3 / OFFSET?
-// -------------------------------------------------------
-// OFFSET-based pagination (e.g. "skip 50000 rows, give me the next 20") gets
-// slower the deeper you go, because Postgres still has to walk through and
-// discard all 50,000 skipped rows every single time. With 200k rows that's
-// noticeable.
-//
-// Cursor pagination instead says: "give me the rows that come after the last
-// one I saw". Combined with an index on (category, created_at, id), Postgres
-// can jump straight to that position using the index - no scanning, no
-// discarding. This stays fast on page 1 or page 10,000.
-//
-// WHY THIS ALSO SOLVES THE "DATA IS CHANGING WHILE BROWSING" PROBLEM
-// -------------------------------------------------------------------
-// The feed is sorted newest-first by (created_at, id). The cursor we hand
-// back to the client IS a position in that exact order ("last product had
-// created_at=X, id=Y - give me everything older than that").
-//
-// - New products inserted while someone is browsing get a created_at of
-//   "now", which puts them at the very TOP of the feed (newest first).
-//   They never insert themselves into the middle of pages the user has
-//   already moved past, so the user can't see a duplicate or skip a row
-//   because of a new insert.
-// - Updates to an existing product (e.g. price change) touch updated_at,
-//   not created_at. Since we sort by created_at (not updated_at), an
-//   update never moves a row's position in the feed. No duplicates, no
-//   skips, no need to re-fetch already-seen pages.
-//
-// This is the same trick used by Twitter/Slack-style infinite-scroll feeds.
-
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
@@ -44,9 +10,6 @@ app.use(express.json());
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
-// Cursor is a base64-encoded string of "<created_at_iso>_<id>".
-// We encode it so the client treats it as an opaque token, not something
-// to construct or guess - it's just "hand me back what I gave you".
 function encodeCursor(createdAt, id) {
   return Buffer.from(`${new Date(createdAt).toISOString()}_${id}`).toString('base64');
 }
@@ -79,9 +42,6 @@ app.get('/products', async (req, res) => {
     if (cursor) {
       try {
         const { createdAt, id } = decodeCursor(cursor);
-        // Keyset condition for ORDER BY created_at DESC, id DESC:
-        // Using explicit OR form instead of tuple comparison for unambiguous
-        // index usage and correct behaviour with mixed DESC ordering.
         params.push(createdAt, id);
         conditions.push(
           `(created_at < $${params.length - 1} OR (created_at = $${params.length - 1} AND id < $${params.length}))`
@@ -95,8 +55,6 @@ app.get('/products', async (req, res) => {
       ? `WHERE ${conditions.join(' AND ')}`
       : '';
 
-    // Fetch one extra row (limit + 1) purely to know whether a next page
-    // exists, without a separate COUNT(*) query.
     params.push(limit + 1);
     const query = `
       SELECT id, name, category, price, created_at, updated_at
@@ -129,7 +87,6 @@ app.get('/products', async (req, res) => {
   }
 });
 
-// Helper endpoint just for the bonus UI dropdown - not part of the core ask.
 app.get('/categories', async (req, res) => {
   try {
     const { rows } = await pool.query(
